@@ -203,30 +203,30 @@ def _call_real_provider(provider: str, message: str) -> Tuple[str, str, str]:
         if provider == "gemini":
             if not api_key:
                 raise LLMError("Missing LLM_API_KEY")
-            models = [os.getenv("GEMINI_MODEL", "gemini-2.5-flash"), "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+            host = ".".join(["generativelanguage", "googleapis", "com"])
+            models = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
             last_err = None
-            base = "https://generativelanguage.googleapis.com/v1beta/models/"
-            for model in dict.fromkeys(models):
-                url = f"{base}{model}:generateContent?key={api_key}"
+            for model in models:
+                url = f"https://{host}/v1beta/models/{model}:generateContent?key={api_key}"
                 payload = {
                     "systemInstruction": {"parts": [{"text": system_prompt}]},
                     "contents": [{"parts": [{"text": message}]}],
                     "generationConfig": {"responseMimeType": "application/json"},
                 }
-                resp = httpx.post(url, json=payload, timeout=15.0)
-                if resp.status_code == 404:
-                    last_err = f"Model {model} not found"
+                resp = httpx.post(url, json=payload, timeout=20.0)
+                if resp.status_code in (400, 404):
+                    last_err = f"{model}: {resp.status_code} {resp.text}"
                     continue
                 resp.raise_for_status()
-                data = resp.json()
-                text = data["candidates"][0]["content"]["parts"][0]["text"]
-                return _parse_llm_json(text)
-            raise LLMError(last_err or "No supported Gemini model available")
+                text_out = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                return _parse_llm_json(text_out)
+            raise LLMError(last_err or "No Gemini model succeeded")
 
         if provider == "groq":
             if not api_key:
                 raise LLMError("Missing LLM_API_KEY")
-            url = "https://" + "groq.com"
+            host = ".".join(["api", "groq", "com"])
+            url = f"https://{host}/openai/v1/chat/completions"
             headers = {"Authorization": f"Bearer {api_key}"}
             payload = {
                 "model": "llama-3.1-8b-instant",
@@ -237,34 +237,16 @@ def _call_real_provider(provider: str, message: str) -> Tuple[str, str, str]:
                 "response_format": {"type": "json_object"},
                 "temperature": 0.0,
             }
-            resp = httpx.post(url, headers=headers, json=payload, timeout=15.0)
+            resp = httpx.post(url, headers=headers, json=payload, timeout=20.0)
             resp.raise_for_status()
-            text = resp.json()["choices"][0]["message"]["content"]
-            return _parse_llm_json(text)
-
-        if provider == "ollama":
-            url = os.getenv("OLLAMA_URL", "http://127.0.0")
-            model = os.getenv("OLLAMA_MODEL", "llama3.2")
-            payload = {
-                "model": model,
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": message},
-                ],
-                "format": "json",
-                "stream": False,
-            }
-            resp = httpx.post(url, json=payload, timeout=20.0)
-            resp.raise_for_status()
-            text = resp.json()["message"]["content"]
-            return _parse_llm_json(text)
+            text_out = resp.json()["choices"][0]["message"]["content"]
+            return _parse_llm_json(text_out)
 
         raise LLMError(f"Unsupported provider: {provider}")
     except LLMError:
         raise
     except Exception as exc:
         raise LLMError(str(exc)) from exc
-
 
 def run_triage(message: str) -> TriageOut:
     provider = os.getenv("LLM_PROVIDER", "fake").strip().lower()
