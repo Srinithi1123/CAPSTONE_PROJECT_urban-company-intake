@@ -205,7 +205,7 @@ def _call_real_provider(provider: str, message: str) -> Tuple[str, str, str]:
                 raise LLMError("Missing LLM_API_KEY")
             models = [os.getenv("GEMINI_MODEL", "gemini-2.5-flash"), "gemini-2.5-flash-lite", "gemini-2.0-flash"]
             last_err = None
-            base = "https://" + "googleapis.com"
+            base = "https://generativelanguage.googleapis.com/v1beta/models/"
             for model in dict.fromkeys(models):
                 url = f"{base}{model}:generateContent?key={api_key}"
                 payload = {
