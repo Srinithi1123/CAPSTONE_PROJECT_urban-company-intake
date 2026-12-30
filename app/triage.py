@@ -197,25 +197,38 @@ def _parse_llm_json(raw_text: str) -> Tuple[str, str, str]:
 
 def _call_real_provider(provider: str, message: str) -> Tuple[str, str, str]:
     api_key = os.getenv("LLM_API_KEY", "").strip()
-    system_prompt = _load_system_prompt()
+    compact_prompt = (
+        "Classify this Urban Company India customer message (English or Hinglish) into JSON ONLY: "
+        '{"category": "<ac_repair|plumbing|electrical|cleaning|salon|appliance_repair>", '
+        '"priority": "<urgent|normal|low>", '
+        '"draft_reply": "<max 2 short sentences, <=300 chars, same language (English or Hinglish), '
+        'state a professional will be assigned and will call, mention urgent if urgent, no prices>"}. '
+        "Rules: salon > ac_repair (incl. AC water leak/CA typo) > appliance_repair (geyser/RO/fridge/washing machine/microwave/chimney) "
+        "> cleaning > electrical > plumbing. Priority: 'not urgent'/'urgent nahi' -> low; "
+        "urgent/emergency/abhi/turant/aaj hi/asap/water is everywhere/sparks/chingari -> urgent; else normal."
+    )
 
     try:
         if provider == "gemini":
             if not api_key:
                 raise LLMError("Missing LLM_API_KEY")
             host = ".".join(["generativelanguage", "googleapis", "com"])
-            models = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+            models = ["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-3.8-flash"]
             last_err = None
             for model in models:
                 url = f"https://{host}/v1beta/models/{model}:generateContent?key={api_key}"
                 payload = {
-                    "systemInstruction": {"parts": [{"text": system_prompt}]},
+                    "systemInstruction": {"parts": [{"text": compact_prompt}]},
                     "contents": [{"parts": [{"text": message}]}],
                     "generationConfig": {"responseMimeType": "application/json"},
                 }
-                resp = httpx.post(url, json=payload, timeout=20.0)
+                try:
+                    resp = httpx.post(url, json=payload, timeout=15.0)
+                except httpx.TimeoutException:
+                    last_err = f"{model}: timeout"
+                    continue
                 if resp.status_code in (400, 404):
-                    last_err = f"{model}: {resp.status_code} {resp.text}"
+                    last_err = f"{model}: {resp.status_code}"
                     continue
                 resp.raise_for_status()
                 text_out = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
@@ -231,13 +244,13 @@ def _call_real_provider(provider: str, message: str) -> Tuple[str, str, str]:
             payload = {
                 "model": "llama-3.1-8b-instant",
                 "messages": [
-                    {"role": "system", "content": system_prompt},
+                    {"role": "system", "content": compact_prompt},
                     {"role": "user", "content": message},
                 ],
                 "response_format": {"type": "json_object"},
                 "temperature": 0.0,
             }
-            resp = httpx.post(url, headers=headers, json=payload, timeout=20.0)
+            resp = httpx.post(url, headers=headers, json=payload, timeout=15.0)
             resp.raise_for_status()
             text_out = resp.json()["choices"][0]["message"]["content"]
             return _parse_llm_json(text_out)
