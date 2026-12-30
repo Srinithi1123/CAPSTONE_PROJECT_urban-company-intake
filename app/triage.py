@@ -19,10 +19,8 @@ ALLOWED_CATEGORIES = {
 }
 ALLOWED_PRIORITIES = {"urgent", "normal", "low"}
 
-
 class LLMError(Exception):
     pass
-
 
 def _detect_hinglish(text: str) -> bool:
     t = f" {text.lower()} "
@@ -37,7 +35,6 @@ def _detect_hinglish(text: str) -> bool:
         "hai", "hain", "bhaiya", "bhiaya", "namaste", "namsate", "do logon",
     ]
     return any(m in t for m in hinglish_markers)
-
 
 def _classify_category(message: str) -> CategoryLiteral:
     t = re.sub(r"[^a-z0-9\s]", " ", message.lower())
@@ -99,7 +96,6 @@ def _classify_category(message: str) -> CategoryLiteral:
 
     return "plumbing"
 
-
 def _classify_priority(message: str) -> PriorityLiteral:
     t = re.sub(r"[^a-z0-9\s]", " ", message.lower())
     t = " " + " ".join(t.split()) + " "
@@ -136,7 +132,6 @@ def _classify_priority(message: str) -> PriorityLiteral:
 
     return "normal"
 
-
 def _build_draft_reply(category: CategoryLiteral, priority: PriorityLiteral, is_hinglish: bool) -> str:
     cat_label = category.replace("_", " ")
     if is_hinglish:
@@ -160,14 +155,12 @@ def _build_draft_reply(category: CategoryLiteral, priority: PriorityLiteral, is_
             "A service professional will be assigned shortly and will call you."
         )
 
-
 def _fake_triage(message: str) -> Tuple[CategoryLiteral, PriorityLiteral, str]:
     category = _classify_category(message)
     priority = _classify_priority(message)
     is_hinglish = _detect_hinglish(message)
     reply = _build_draft_reply(category, priority, is_hinglish)[:300]
     return category, priority, reply
-
 
 def _load_system_prompt() -> str:
     prompt_path = Path(__file__).resolve().parent.parent / "PROMPT.md"
@@ -178,7 +171,6 @@ def _load_system_prompt() -> str:
         "category (ac_repair, plumbing, electrical, cleaning, salon, appliance_repair), "
         "priority (urgent, normal, low), and draft_reply (max 300 chars)."
     )
-
 
 def _parse_llm_json(raw_text: str) -> Tuple[str, str, str]:
     cleaned = raw_text.strip()
@@ -194,72 +186,62 @@ def _parse_llm_json(raw_text: str) -> Tuple[str, str, str]:
         raise LLMError("Invalid draft_reply from model")
     return category, priority, draft_reply.strip()
 
-
 def _call_real_provider(provider: str, message: str) -> Tuple[str, str, str]:
     api_key = os.getenv("LLM_API_KEY", "").strip()
-    prompt = (
-        "Classify this Urban Company India message (English/Hinglish) into JSON ONLY: "
-        '{"category":"ac_repair|plumbing|electrical|cleaning|salon|appliance_repair",'
-        '"priority":"urgent|normal|low",'
-        '"draft_reply":"<=2 short sentences, <=300 chars, match English or Hinglish, '
-        'state a professional will be assigned and will call, mention urgent if urgent, no prices"}. '
-        "Precedence: salon > ac_repair > appliance_repair > cleaning > electrical > plumbing. "
-        "Priority: 'not urgent'/'urgent nahi'->low; urgent/emergency/abhi/turant/aaj hi/asap/water is everywhere/sparks/chingari->urgent; else normal."
-    )
-    try:
-        if provider == "openai":
-            if not api_key:
-                raise LLMError("Missing LLM_API_KEY")
-            from openai import OpenAI
-            client = OpenAI(api_key=api_key, timeout=20.0)
-            resp = client.chat.completions.create(
-                model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
-                messages=[
-                    {"role": "system", "content": prompt},
-                    {"role": "user", "content": message},
-                ],
-                response_format={"type": "json_object"},
-                temperature=0.0,
-            )
-            text_out = resp.choices[0].message.content or ""
-            return _parse_llm_json(text_out)
+    system_prompt = _load_system_prompt()
 
+    try:
         if provider == "gemini":
             if not api_key:
                 raise LLMError("Missing LLM_API_KEY")
             host = ".".join(["generativelanguage", "googleapis", "com"])
-            for model in ["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-3.8-flash"]:
-                url = f"https://{host}/v1beta/models/{model}:generateContent?key={api_key}"
-                payload = {
-                    "systemInstruction": {"parts": [{"text": prompt}]},
-                    "contents": [{"parts": [{"text": message}]}],
-                    "generationConfig": {"responseMimeType": "application/json"},
-                }
-                resp = httpx.post(url, json=payload, timeout=20.0)
-                if resp.status_code in (400, 404):
-                    continue
-                resp.raise_for_status()
-                text_out = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-                return _parse_llm_json(text_out)
-            raise LLMError("No Gemini model succeeded")
+            url = f"https://{host}/v1beta/models/gemini-2.5-flash-lite:generateContent?key={api_key}"
+            payload = {
+                "systemInstruction": {"parts": [{"text": system_prompt}]},
+                "contents": [{"parts": [{"text": message}]}],
+                "generationConfig": {"responseMimeType": "application/json"},
+            }
+            resp = httpx.post(url, json=payload, timeout=15.0)
+            resp.raise_for_status()
+            text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+            return _parse_llm_json(text)
 
         if provider == "groq":
             if not api_key:
                 raise LLMError("Missing LLM_API_KEY")
-            from openai import OpenAI
-            groq_base = "https://" + ".".join(["api", "groq", "com"]) + "/openai/v1"
-            client = OpenAI(api_key=api_key, base_url=groq_base, timeout=20.0)
-            resp = client.chat.completions.create(
-                model="llama-3.1-8b-instant",
-                messages=[
-                    {"role": "system", "content": prompt},
+            host = ".".join(["api", "groq", "com"])
+            url = f"https://{host}/openai/v1/chat/completions"
+            headers = {"Authorization": f"Bearer {api_key}"}
+            payload = {
+                "model": "llama-3.1-8b-instant",
+                "messages": [
+                    {"role": "system", "content": system_prompt},
                     {"role": "user", "content": message},
                 ],
-                response_format={"type": "json_object"},
-                temperature=0.0,
-            )
-            text_out = resp.choices[0].message.content or ""
-            return _parse_llm_json(text_out)
+                "response_format": {"type": "json_object"},
+                "temperature": 0.0,
+            }
+            resp = httpx.post(url, headers=headers, json=payload, timeout=15.0)
+            resp.raise_for_status()
+            text = resp.json()["choices"][0]["message"]["content"]
+            return _parse_llm_json(text)
+
+        if provider == "ollama":
+            url = os.getenv("OLLAMA_URL", "http://127.0.0")
+            model = os.getenv("OLLAMA_MODEL", "llama3.2")
+            payload = {
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": message},
+                ],
+                "format": "json",
+                "stream": False,
+            }
+            resp = httpx.post(url, json=payload, timeout=20.0)
+            resp.raise_for_status()
+            text = resp.json()["message"]["content"]
+            return _parse_llm_json(text)
 
         raise LLMError(f"Unsupported provider: {provider}")
     except LLMError:
