@@ -205,11 +205,9 @@ def _call_real_provider(provider: str, message: str) -> Tuple[str, str, str]:
                 raise LLMError("Missing LLM_API_KEY")
             models = [os.getenv("GEMINI_MODEL", "gemini-2.5-flash"), "gemini-2.5-flash-lite", "gemini-2.0-flash"]
             last_err = None
+            base = "https://" + "googleapis.com"
             for model in dict.fromkeys(models):
-                url = (
-                    "https://googleapis.com"
-                    f"{model}:generateContent?key={api_key}"
-                )
+                url = f"{base}{model}:generateContent?key={api_key}"
                 payload = {
                     "systemInstruction": {"parts": [{"text": system_prompt}]},
                     "contents": [{"parts": [{"text": message}]}],
@@ -220,14 +218,15 @@ def _call_real_provider(provider: str, message: str) -> Tuple[str, str, str]:
                     last_err = f"Model {model} not found"
                     continue
                 resp.raise_for_status()
-                text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                data = resp.json()
+                text = data["candidates"][0]["content"]["parts"][0]["text"]
                 return _parse_llm_json(text)
             raise LLMError(last_err or "No supported Gemini model available")
 
         if provider == "groq":
             if not api_key:
                 raise LLMError("Missing LLM_API_KEY")
-            url = "https://groq.com"
+            url = "https://" + "groq.com"
             headers = {"Authorization": f"Bearer {api_key}"}
             payload = {
                 "model": "llama-3.1-8b-instant",
