@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Urban Company — Service-Request Intake</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; max-width: 820px; margin: 2rem auto; padding: 0 1rem; color: #1a1a1a; background: #f8f9fa; }
+    h1 { font-size: 1.5rem; margin-bottom: 1rem; }
+    .card { background: #fff; border: 1px solid #e0e0e0; border-radius: 8px; padding: 1.25rem; margin-bottom: 1.25rem; }
+    label { display: block; font-weight: 600; margin-top: 0.75rem; margin-bottom: 0.25rem; font-size: 0.9rem; }
+    input, textarea { width: 100%; padding: 0.5rem; border: 1px solid #ccc; border-radius: 4px; font-size: 0.95rem; box-sizing: border-box; }
+    .actions { display: flex; gap: 0.75rem; margin-top: 1rem; }
+    button { padding: 0.55rem 1.1rem; border: none; border-radius: 4px; font-weight: 600; cursor: pointer; }
+    #triage-btn { background: #111827; color: #fff; }
+    #save-btn { background: #2563eb; color: #fff; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    #loading { display: none; margin-top: 0.75rem; color: #2563eb; font-weight: 600; }
+    #error-box { display: none; margin-top: 0.75rem; padding: 0.65rem; background: #fee2e2; color: #991b1b; border-radius: 4px; }
+    .triage-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; margin-top: 0.75rem; }
+    .badge { display: inline-block; padding: 0.2rem 0.5rem; background: #eef2ff; border-radius: 4px; font-family: monospace; }
+    .req-item { border-bottom: 1px solid #eee; padding: 0.65rem 0; }
+    .req-item:last-child { border-bottom: none; }
+  </style>
+</head>
+<body>
+  <h1>Urban Company — Support Intake & Triage</h1>
+
+  <div class="card">
+    <label for="customer-id">Customer ID</label>
+    <input id="customer-id" type="text" placeholder="e.g. C000123" maxlength="20" />
+
+    <label for="pin-code">PIN Code</label>
+    <input id="pin-code" type="text" placeholder="e.g. 560034" maxlength="6" />
+
+    <label for="message">Customer Message (English or Hinglish)</label>
+    <textarea id="message" rows="3" placeholder="e.g. AC not cooling, kal shaam tak aa jao"></textarea>
+
+    <div class="actions">
+      <button id="triage-btn" type="button">Triage Message</button>
+      <button id="save-btn" type="button">Save Request</button>
+    </div>
+
+    <div id="loading">Working... please wait.</div>
+    <div id="error-box" role="alert"></div>
+
+    <div class="triage-grid">
+      <div><strong>Category:</strong> <span id="result-category" class="badge">—</span></div>
+      <div><strong>Priority:</strong> <span id="result-priority" class="badge">—</span></div>
+    </div>
+    <div style="margin-top: 0.75rem;">
+      <strong>Draft Reply:</strong>
+      <p id="result-reply" style="margin: 0.25rem 0 0; color: #374151;">—</p>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 style="font-size: 1.15rem; margin-top: 0;">Latest Requests</h2>
+    <div id="requests-list">Loading requests...</div>
+  </div>
+
+  <script>
+    const el = (id) => document.getElementById(id);
+
+    function setLoading(isLoading) {
+      el("loading").style.display = isLoading ? "block" : "none";
+      el("triage-btn").disabled = isLoading;
+      el("save-btn").disabled = isLoading;
+    }
+
+    function showError(msg) {
+      const box = el("error-box");
+      if (!msg) {
+        box.style.display = "none";
+        box.textContent = "";
+      } else {
+        box.style.display = "block";
+        box.textContent = msg;
+      }
+    }
+
+    async function loadRequests() {
+      try {
+        const res = await fetch("/requests?limit=20&offset=0");
+        const data = await res.json();
+        const container = el("requests-list");
+        if (!data.items || data.items.length === 0) {
+          container.textContent = "No requests stored yet.";
+          return;
+        }
+        container.innerHTML = data.items.map(r => `
+          <div class="req-item">
+            <div><strong>#${r.id}</strong> — ${r.customer_id} (PIN: ${r.pin_code}) <span class="badge">${r.status}</span></div>
+            <div style="margin-top: 0.2rem;">${r.message}</div>
+            <div style="font-size: 0.8rem; color: #6b7280; margin-top: 0.2rem;">
+              Created: ${r.created_at} | Category: ${r.category || "—"} | Priority: ${r.priority || "—"}
+            </div>
+          </div>
+        `).join("");
+      } catch (err) {
+        el("requests-list").textContent = "Failed to load requests.";
+      }
+    }
+
+    el("triage-btn").addEventListener("click", async () => {
+      showError("");
+      setLoading(true);
+      try {
+        const res = await fetch("/triage", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: el("message").value })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showError(typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail));
+          return;
+        }
+        el("result-category").textContent = data.category;
+        el("result-priority").textContent = data.priority;
+        el("result-reply").textContent = data.draft_reply;
+      } catch (err) {
+        showError("Network error while calling /triage");
+      } finally {
+        setLoading(false);
+      }
+    });
+
+    el("save-btn").addEventListener("click", async () => {
+      showError("");
+      setLoading(true);
+      try {
+        const res = await fetch("/requests", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            customer_id: el("customer-id").value,
+            pin_code: el("pin-code").value,
+            message: el("message").value
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showError(typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail));
+          return;
+        }
+        await loadRequests();
+      } catch (err) {
+        showError("Network error while saving request");
+      } finally {
+        setLoading(false);
+      }
+    });
+
+    loadRequests();
+  </script>
+</body>
+</html>

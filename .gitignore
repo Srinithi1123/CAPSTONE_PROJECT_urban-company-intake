@@ -1,0 +1,7 @@
+﻿data/
+*.zip
+.env
+service.db
+__pycache__/
+.pytest_cache/
+.venv/
