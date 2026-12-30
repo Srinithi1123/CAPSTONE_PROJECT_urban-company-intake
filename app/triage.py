@@ -210,26 +210,24 @@ def _call_real_provider(provider: str, message: str) -> Tuple[str, str, str]:
         if provider == "openai":
             if not api_key:
                 raise LLMError("Missing LLM_API_KEY")
-            url = "https://" + "openai.com"
-            headers = {"Authorization": f"Bearer {api_key}"}
-            payload = {
-                "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
-                "messages": [
+            from openai import OpenAI
+            client = OpenAI(api_key=api_key, timeout=20.0)
+            resp = client.chat.completions.create(
+                model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
+                messages=[
                     {"role": "system", "content": prompt},
                     {"role": "user", "content": message},
                 ],
-                "response_format": {"type": "json_object"},
-                "temperature": 0.0,
-            }
-            resp = httpx.post(url, headers=headers, json=payload, timeout=20.0)
-            resp.raise_for_status()
-            text_out = resp.json()["choices"][0]["message"]["content"]
+                response_format={"type": "json_object"},
+                temperature=0.0,
+            )
+            text_out = resp.choices[0].message.content or ""
             return _parse_llm_json(text_out)
 
         if provider == "gemini":
             if not api_key:
                 raise LLMError("Missing LLM_API_KEY")
-            host = "generativelanguage." + "googleapis.com"
+            host = ".".join(["generativelanguage", "googleapis", "com"])
             for model in ["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-3.8-flash"]:
                 url = f"https://{host}/v1beta/models/{model}:generateContent?key={api_key}"
                 payload = {
@@ -248,20 +246,19 @@ def _call_real_provider(provider: str, message: str) -> Tuple[str, str, str]:
         if provider == "groq":
             if not api_key:
                 raise LLMError("Missing LLM_API_KEY")
-            url = "https://" + "groq.com"
-            headers = {"Authorization": f"Bearer {api_key}"}
-            payload = {
-                "model": "llama-3.1-8b-instant",
-                "messages": [
+            from openai import OpenAI
+            groq_base = "https://" + ".".join(["api", "groq", "com"]) + "/openai/v1"
+            client = OpenAI(api_key=api_key, base_url=groq_base, timeout=20.0)
+            resp = client.chat.completions.create(
+                model="llama-3.1-8b-instant",
+                messages=[
                     {"role": "system", "content": prompt},
                     {"role": "user", "content": message},
                 ],
-                "response_format": {"type": "json_object"},
-                "temperature": 0.0,
-            }
-            resp = httpx.post(url, headers=headers, json=payload, timeout=20.0)
-            resp.raise_for_status()
-            text_out = resp.json()["choices"][0]["message"]["content"]
+                response_format={"type": "json_object"},
+                temperature=0.0,
+            )
+            text_out = resp.choices[0].message.content or ""
             return _parse_llm_json(text_out)
 
         raise LLMError(f"Unsupported provider: {provider}")
